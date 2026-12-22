@@ -34,9 +34,15 @@ func uiRoutes(m *http.ServeMux, api, node string) {
 	}))
 	m.HandleFunc("POST /agent/{node}/logs", auth(node, func(w http.ResponseWriter, r *http.Request) {
 		var in map[string]string
-		if json.NewDecoder(r.Body).Decode(&in) != nil {
-			reply(w, 400, map[string]string{"error": "bad body"})
+		if json.NewDecoder(r.Body).Decode(&in) != nil || len(in) > 1000 {
+			reply(w, 400, map[string]string{"error": "invalid log payload"})
 			return
+		}
+		for _, value := range in {
+			if len(value) > 65536 {
+				reply(w, 413, map[string]string{"error": "log entry exceeds 64 KiB"})
+				return
+			}
 		}
 		mu.Lock()
 		defer mu.Unlock()
