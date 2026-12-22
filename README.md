@@ -12,6 +12,8 @@ A self-hostable container deployment control plane built with Go, Rust and TypeS
 - Browser console for deployments, workload status, filtering and logs.
 - Docker Compose setup with Caddy-managed HTTPS.
 - Team workload quotas and per-team Docker bridge networks.
+- API security headers, bounded agent log ingestion and validated node status reports.
+- Aggregate workload overview endpoint with team-scoped counts.
 
 ## Architecture
 
@@ -127,6 +129,7 @@ This MVP requires trusted operators and trusted tenants. In particular:
 - The agent mounts the Docker socket. A compromised agent or workload with a Docker-socket path can gain host-level control. Never mount the socket into tenant containers.
 - Docker bridge networks reduce direct container-to-container reachability, but do not provide VM-grade isolation. Published host ports may be internet-accessible; use host/cloud firewalls.
 - The API token is a bearer credential. Use HTTPS, keep it out of source control and rotate it if exposed. The browser stores the token in tab-scoped session storage.
+- Agent sync accepts only known lifecycle states, node identifiers are validated, and each forwarded log entry is limited to 64 KiB. These limits reduce accidental or malformed payloads; they are not a substitute for tenant isolation.
 - Workload environment variables are stored in the control-plane state file. They are masked in API responses, but are not encrypted at rest in this version.
 - State is stored in JSON files, not a highly available database. Back up the data volume and test restore procedures.
 - Node loss, rescheduling, duplicate execution, port collisions and persistent-volume recovery need production-grade orchestration and safeguards before handling important workloads.
