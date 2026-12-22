@@ -278,6 +278,7 @@ func routes(api, node string) *http.ServeMux {
 		reply(w, 200, out)
 	}))
 	uiRoutes(m, api, node)
+	overviewRoutes(m, api)
 	userRoutes(m, api)
 	return m
 }
