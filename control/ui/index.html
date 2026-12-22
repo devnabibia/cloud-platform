@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cloud console</title>
+<style>:root{color-scheme:light dark}body{font:15px system-ui;max-width:760px;margin:auto;padding:16px}input,button{font:inherit;padding:8px;margin:2px}li{margin:8px 0}pre{overflow:auto;max-height:50vh;border:1px solid #888;padding:8px}</style>
+<h1>Cloud console</h1>
+<input id="token" type="password" placeholder="API token"><button id="connect">Connect</button>
+<p id="msg"></p>
+<input id="image" placeholder="Image, e.g. nginx:1.27"><input id="ports" placeholder="Ports, e.g. 8081:80"><input id="volume" placeholder="Volume, e.g. data:/data"><textarea id="env" rows="3" placeholder="Env vars, one KEY=value per line" autocomplete="off"></textarea><button id="deploy">Deploy</button>
+<ul id="list"></ul><h2 id="title">Logs</h2><pre id="logs">Select a workload.</pre>
+<script src="/app.js"></script>

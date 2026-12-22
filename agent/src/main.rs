@@ -1,0 +1,125 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::{io::Write, os::unix::fs::OpenOptionsExt};
+use std::{env, process::Command, thread, time::Duration};
+
+#[derive(serde::Deserialize)]
+struct Workload { id: String, image: String, port: u16, host_port: u16, #[serde(default)] team: String, #[serde(default)] volume: String, #[serde(default)] env: HashMap<String, String> }
+
+fn docker(args: &[&str]) -> Result<String, String> {
+    let o = Command::new("docker").args(args).output().map_err(|e| e.to_string())?;
+    if o.status.success() {
+        Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+    } else {
+        Err(String::from_utf8_lossy(&o.stderr).trim().to_string())
+    }
+}
+
+/// id -> container state, only for containers this node owns.
+fn running(node: &str) -> Result<HashMap<String, String>, String> {
+    let filter = format!("label=ncp.node={node}");
+    let out = docker(&["ps", "-a", "--filter", &filter, "--format", "{{.Label \"ncp.id\"}} {{.State}}"])?;
+    Ok(out.lines().filter_map(|l| l.split_once(' ')).map(|(a, b)| (a.into(), b.into())).collect())
+}
+
+fn start(node: &str, w: &Workload) -> Result<String, String> {
+    // One bridge network per team; Docker blocks traffic between bridges.
+    let net = if w.team.is_empty() { "ncp-admin".to_string() } else { format!("ncp-team-{}", w.team) };
+    if docker(&["network", "inspect", &net]).is_err() {
+        // Another start may create it first, so only fail if it is still missing.
+        if let Err(e) = docker(&["network", "create", &net]) {
+            docker(&["network", "inspect", &net]).map_err(|_| e)?;
+        }
+    }
+    let name = format!("ncp-{}", w.id);
+    let id = format!("ncp.id={}", w.id);
+    let owner = format!("ncp.node={node}");
+    let ports = format!("{}:{}", w.host_port, w.port);
+    let mut a = vec!["run", "-d", "--network", &net, "--name", &name, "--label", &id, "--label", &owner,
+        "--restart", "unless-stopped", "--memory", "512m", "--cpus", "1", "--pids-limit", "256",
+        "--security-opt", "no-new-privileges"];
+    if w.host_port != 0 { a.extend(["-p", &ports]); }
+    let volume = format!("ncp-vol.{}.{}", w.team, w.volume);
+    if !w.volume.is_empty() { a.extend(["-v", &volume]); }
+    // A private file keeps values out of the process list. Never set them on the
+    // docker CLI's own environment: a tenant could then redirect it (DOCKER_HOST).
+    let path = env::temp_dir().join(format!("ncp-{}.env", w.id));
+    let file = path.to_string_lossy().into_owned();
+    let _ = std::fs::remove_file(&path);
+    let text: String = w.env.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .map_err(|e| e.to_string())?;
+    a.extend(["--env-file", &file, &w.image]);
+    let result = docker(&a);
+    let _ = std::fs::remove_file(&path);
+    result
+}
+
+/// Last lines of stdout and stderr, capped so a sync stays small.
+fn tail(id: &str) -> String {
+    let name = format!("ncp-{id}");
+    match Command::new("docker").args(["logs", "--tail", "100", &name]).output() {
+        Ok(o) => {
+            let text = [o.stdout, o.stderr].concat();
+            let start = text.len().saturating_sub(8000);
+            String::from_utf8_lossy(&text[start..]).into_owned()
+        }
+        Err(e) => e.to_string(),
+    }
+}
+
+fn main() {
+    let get = |k: &str| env::var(k).unwrap_or_else(|_| panic!("{k} is required"));
+    let (url, token, node) = (get("CONTROL_URL"), get("NODE_TOKEN"), get("NODE_NAME"));
+    let http = ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).build();
+    let errors: Arc<Mutex<HashMap<String, String>>> = Arc::default();
+    // Starts run in threads so a slow image pull never blocks the heartbeat.
+    let starting: Arc<Mutex<HashSet<String>>> = Arc::default();
+    loop {
+        match running(&node) {
+            Err(e) => eprintln!("docker: {e}"),
+            Ok(have) => {
+                let mut status = have.clone();
+                status.extend(errors.lock().unwrap().clone());
+                let res = http.post(&format!("{url}/agent/{node}/sync"))
+                    .set("Authorization", &format!("Bearer {token}"))
+                    .send_json(&status)
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r.into_json::<Vec<Workload>>().map_err(|e| e.to_string()));
+                match res {
+                    // Keep containers running if the control plane is unreachable.
+                    Err(e) => eprintln!("sync: {e}"),
+                    Ok(want) => {
+                        for id in have.keys().filter(|id| !want.iter().any(|w| &w.id == *id)) {
+                            if let Err(e) = docker(&["rm", "-f", &format!("ncp-{id}")]) { eprintln!("rm: {e}"); }
+                        }
+                        let logs: HashMap<&str, String> = want.iter()
+                            .filter(|w| have.contains_key(&w.id))
+                            .map(|w| (w.id.as_str(), tail(&w.id)))
+                            .collect();
+                        if let Err(e) = http.post(&format!("{url}/agent/{node}/logs"))
+                            .set("Authorization", &format!("Bearer {token}"))
+                            .send_json(&logs) { eprintln!("logs: {e}"); }
+                        for w in want.into_iter().filter(|w| !have.contains_key(&w.id)) {
+                            if !starting.lock().unwrap().insert(w.id.clone()) { continue; }
+                            let (node, starting, errors) = (node.clone(), starting.clone(), errors.clone());
+                            thread::spawn(move || {
+                                match start(&node, &w) {
+                                    Ok(_) => { errors.lock().unwrap().remove(&w.id); }
+                                    Err(e) => {
+                                        eprintln!("start {}: {e}", w.id);
+                                        let _ = docker(&["rm", "-f", &format!("ncp-{}", w.id)]);
+                                        errors.lock().unwrap().insert(w.id.clone(), "error".into());
+                                    }
+                                }
+                                starting.lock().unwrap().remove(&w.id);
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        thread::sleep(Duration::from_secs(5));
+    }
+}

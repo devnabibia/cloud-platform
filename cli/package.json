@@ -1,0 +1,2 @@
+{ "name": "ncp", "private": true, "scripts": { "build": "tsc ncp.ts --target es2022 --module commonjs --types node" },
+  "devDependencies": { "typescript": "5.6.3", "@types/node": "22.9.0" } }

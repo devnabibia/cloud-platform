@@ -1,0 +1,21 @@
+services:
+  control:
+    build: ./control
+    environment: [API_TOKEN, NODE_TOKEN, TEAM_QUOTA]
+    volumes: [data:/data]
+    restart: unless-stopped
+  caddy:
+    image: caddy:2.8-alpine
+    command: caddy reverse-proxy --from ${DOMAIN:?set DOMAIN} --to control:8080
+    ports: ["80:80", "443:443"]
+    volumes: [caddy:/data]
+    restart: unless-stopped
+  agent:
+    build: ./agent
+    environment:
+      CONTROL_URL: http://control:8080
+      NODE_NAME: node-1
+      NODE_TOKEN: ${NODE_TOKEN}
+    volumes: [/var/run/docker.sock:/var/run/docker.sock]
+    restart: unless-stopped
+volumes: { data: {}, caddy: {} }
