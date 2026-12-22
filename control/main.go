@@ -39,7 +39,92 @@ var (
 
 const ttl = 30 * time.Second
 
-var envKeyRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
+var (
+	envKeyRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}package main
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"log"
+	"net/http"
+	"os"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type Workload struct {
+	ID     string            `json:"id"`
+	Image  string            `json:"image"`
+	Port   int               `json:"port"`      // container port, 0 = none
+	Host   int               `json:"host_port"` // published port, 0 = none
+	Node   string            `json:"node"`
+	Status string            `json:"status"`
+	Volume string            `json:"volume"` // "name:/path", optional
+	Env    map[string]string `json:"env,omitempty"`
+	Team   string            `json:"team"`
+}
+
+var (
+	mu      sync.Mutex
+	items   = map[string]*Workload{}
+	nodes   = map[string]time.Time{}
+	started = time.Now()
+	file    = env("STATE_FILE", "state.json")
+	imageRe = regexp.MustCompile(`^[a-z0-9][a-zA-Z0-9._/:@-]{0,254}$`)
+)
+
+const ttl = 30 * time.Second
+
+)
+	nodeNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}package main
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"log"
+	"net/http"
+	"os"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type Workload struct {
+	ID     string            `json:"id"`
+	Image  string            `json:"image"`
+	Port   int               `json:"port"`      // container port, 0 = none
+	Host   int               `json:"host_port"` // published port, 0 = none
+	Node   string            `json:"node"`
+	Status string            `json:"status"`
+	Volume string            `json:"volume"` // "name:/path", optional
+	Env    map[string]string `json:"env,omitempty"`
+	Team   string            `json:"team"`
+}
+
+var (
+	mu      sync.Mutex
+	items   = map[string]*Workload{}
+	nodes   = map[string]time.Time{}
+	started = time.Now()
+	file    = env("STATE_FILE", "state.json")
+	imageRe = regexp.MustCompile(`^[a-z0-9][a-zA-Z0-9._/:@-]{0,254}$`)
+)
+
+const ttl = 30 * time.Second
+
+)
+)
 
 func validEnv(vars map[string]string) bool {
 	for k, v := range vars {
@@ -184,6 +269,17 @@ func schedule() {
 	}
 }
 
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
 func routes(api, node string) *http.ServeMux {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
@@ -257,13 +353,19 @@ func routes(api, node string) *http.ServeMux {
 	// Agent sync: report statuses, receive desired workloads.
 	m.HandleFunc("POST /agent/{node}/sync", auth(node, func(w http.ResponseWriter, r *http.Request) {
 		var status map[string]string
-		if json.NewDecoder(r.Body).Decode(&status) != nil {
-			reply(w, 400, map[string]string{"error": "bad body"})
+		name := r.PathValue("node")
+		if !nodeNameRe.MatchString(name) || json.NewDecoder(r.Body).Decode(&status) != nil || len(status) > 1000 {
+			reply(w, 400, map[string]string{"error": "invalid node or status payload"})
 			return
+		}
+		for _, state := range status {
+			if state != "running" && state != "pending" && state != "created" && state != "error" && state != "exited" {
+				reply(w, 400, map[string]string{"error": "invalid workload status"})
+				return
+			}
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		name := r.PathValue("node")
 		nodes[name] = time.Now()
 		schedule()
 		out := []Workload{}
@@ -305,6 +407,14 @@ func main() {
 	if err := loadUsers(); err != nil {
 		log.Fatal(err)
 	}
-	s := &http.Server{Addr: env("ADDR", ":8080"), Handler: routes(api, node), ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}
+	s := &http.Server{
+		Addr:              env("ADDR", ":8080"),
+		Handler:           securityHeaders(routes(api, node)),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
 	log.Fatal(s.ListenAndServe())
 }
