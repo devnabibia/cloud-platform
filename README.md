@@ -100,6 +100,7 @@ Control plane:
 
 ```bash
 cd control
+sh ./build-ui.sh
 go test ./...
 go vet ./...
 ```
