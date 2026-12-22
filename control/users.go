@@ -60,7 +60,7 @@ func member(admin string, h http.HandlerFunc) http.HandlerFunc {
 			sum := hash(got[7:])
 			mu.Lock()
 			for _, u := range users {
-				if u.Hash == sum {
+				if subtle.ConstantTimeCompare([]byte(u.Hash), []byte(sum)) == 1 {
 					team, ok = u.Team, true
 				}
 			}
