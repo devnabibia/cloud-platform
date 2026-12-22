@@ -1,0 +1,13 @@
+# Local secrets and runtime state
+.env
+.env.*
+!.env.example
+control/state.json*
+control/*.tmp
+control/*.users
+control/*.pins
+
+# Build output
+cli/node_modules/
+cli/ncp.js
+agent/target/
