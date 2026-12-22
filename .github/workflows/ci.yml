@@ -26,7 +26,7 @@ jobs:
           cache-dependency-path: cli/package-lock.json
       - name: Build dashboard bundle
         working-directory: control
-        run: ./build-ui.sh
+        run: sh ./build-ui.sh
       - name: Test control plane
         working-directory: control
         run: |
