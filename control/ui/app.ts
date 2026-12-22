@@ -1,8 +1,10 @@
 type Workload = { id:string; image:string; host_port:number; node:string; status:string; volume:string };
+type Overview = { workloads:number; running:number; pending:number; errors:number; nodes:number };
 const $ = (id:string) => document.getElementById(id)!;
 const input = (id:string) => $(id) as HTMLInputElement;
 const area = (id:string) => $(id) as HTMLTextAreaElement;
 let workloads:Workload[] = [];
+let overview:Overview = {workloads:0,running:0,pending:0,errors:0,nodes:0};
 let selected = "";
 let token = sessionStorage.getItem("ncp_token") ?? "";
 input("token").value = token;
@@ -36,10 +38,11 @@ function statusClass(status:string) {
 function render() {
   const query=input("filter").value.trim().toLowerCase();
   const visible=workloads.filter(w=>(w.image+" "+w.id+" "+w.node+" "+w.status).toLowerCase().includes(query));
-  $("total").textContent=String(workloads.length);
-  $("running").textContent=String(workloads.filter(w=>w.status==="running").length);
-  $("pending").textContent=String(workloads.filter(w=>["pending","created"].includes(w.status)).length);
-  $("errors").textContent=String(workloads.filter(w=>w.status==="error"||w.status==="exited").length);
+  $("total").textContent=String(overview.workloads);
+  $("running").textContent=String(overview.running);
+  $("pending").textContent=String(overview.pending);
+  $("errors").textContent=String(overview.errors);
+  $("nodes").textContent=String(overview.nodes);
   const body=$("list"); body.replaceChildren();
   for(const w of visible) {
     const tr=document.createElement("tr");
@@ -62,7 +65,8 @@ async function showLogs(w:Workload) {
 }
 async function refresh() {
   if(!token) return;
-  workloads=await api("/v1/workloads");
+  const [list,stats]=await Promise.all([api("/v1/workloads"),api("/v1/overview")]);
+  workloads=list;overview=stats;
   render();
   if(selected) {const current=workloads.find(w=>w.id===selected);if(current) await showLogs(current);else selected="";}
 }
