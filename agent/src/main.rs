@@ -22,11 +22,18 @@ fn running(node: &str) -> Result<HashMap<String, String>, String> {
     Ok(out.lines().filter_map(|l| l.split_once(' ')).map(|(a, b)| (a.into(), b.into())).collect())
 }
 
+/// Convert the API's name:/container/path syntax into a Docker named-volume mount.
+fn volume_mount(team: &str, volume: &str) -> Option<(String, String)> {
+    if volume.is_empty() { return None; }
+    let (name, target) = volume.split_once(':')?;
+    let owner = if team.is_empty() { "admin" } else { team };
+    Some((format!("ncp-vol-{owner}-{name}"), target.to_string()))
+}
+
 fn start(node: &str, w: &Workload) -> Result<String, String> {
     // One bridge network per team; Docker blocks traffic between bridges.
     let net = if w.team.is_empty() { "ncp-admin".to_string() } else { format!("ncp-team-{}", w.team) };
     if docker(&["network", "inspect", &net]).is_err() {
-        // Another start may create it first, so only fail if it is still missing.
         if let Err(e) = docker(&["network", "create", &net]) {
             docker(&["network", "inspect", &net]).map_err(|_| e)?;
         }
@@ -39,8 +46,10 @@ fn start(node: &str, w: &Workload) -> Result<String, String> {
         "--restart", "unless-stopped", "--memory", "512m", "--cpus", "1", "--pids-limit", "256",
         "--security-opt", "no-new-privileges"];
     if w.host_port != 0 { a.extend(["-p", &ports]); }
-    let volume = format!("ncp-vol.{}.{}", w.team, w.volume);
-    if !w.volume.is_empty() { a.extend(["-v", &volume]); }
+    let mount = volume_mount(&w.team, &w.volume);
+    let mount_arg = mount.as_ref().map(|(name, target)| format!("{name}:{target}"));
+    if let Some(ref spec) = mount_arg { a.extend(["-v", spec]); }
+
     // A private file keeps values out of the process list. Never set them on the
     // docker CLI's own environment: a tenant could then redirect it (DOCKER_HOST).
     let path = env::temp_dir().join(format!("ncp-{}.env", w.id));
@@ -74,7 +83,6 @@ fn main() {
     let (url, token, node) = (get("CONTROL_URL"), get("NODE_TOKEN"), get("NODE_NAME"));
     let http = ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).build();
     let errors: Arc<Mutex<HashMap<String, String>>> = Arc::default();
-    // Starts run in threads so a slow image pull never blocks the heartbeat.
     let starting: Arc<Mutex<HashSet<String>>> = Arc::default();
     loop {
         match running(&node) {
@@ -88,7 +96,6 @@ fn main() {
                     .map_err(|e| e.to_string())
                     .and_then(|r| r.into_json::<Vec<Workload>>().map_err(|e| e.to_string()));
                 match res {
-                    // Keep containers running if the control plane is unreachable.
                     Err(e) => eprintln!("sync: {e}"),
                     Ok(want) => {
                         for id in have.keys().filter(|id| !want.iter().any(|w| &w.id == *id)) {
@@ -121,5 +128,25 @@ fn main() {
             }
         }
         thread::sleep(Duration::from_secs(5));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::volume_mount;
+
+    #[test]
+    fn persistent_volume_mount_preserves_container_path() {
+        assert_eq!(volume_mount("blue", "db:/var/lib/postgres"), Some(("ncp-vol-blue-db".into(), "/var/lib/postgres".into())));
+    }
+
+    #[test]
+    fn admin_volumes_have_valid_names() {
+        assert_eq!(volume_mount("", "cache:/cache"), Some(("ncp-vol-admin-cache".into(), "/cache".into())));
+    }
+
+    #[test]
+    fn empty_volume_is_omitted() {
+        assert_eq!(volume_mount("blue", ""), None);
     }
 }
