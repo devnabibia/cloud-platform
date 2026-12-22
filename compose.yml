@@ -4,12 +4,21 @@ services:
     environment: [API_TOKEN, NODE_TOKEN, TEAM_QUOTA]
     volumes: [data:/data]
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
   caddy:
     image: caddy:2.8-alpine
     command: caddy reverse-proxy --from ${DOMAIN:?set DOMAIN} --to control:8080
     ports: ["80:80", "443:443"]
     volumes: [caddy:/data]
     restart: unless-stopped
+    depends_on:
+      control:
+        condition: service_healthy
   agent:
     build: ./agent
     environment:
@@ -18,4 +27,7 @@ services:
       NODE_TOKEN: ${NODE_TOKEN}
     volumes: [/var/run/docker.sock:/var/run/docker.sock]
     restart: unless-stopped
+    depends_on:
+      control:
+        condition: service_healthy
 volumes: { data: {}, caddy: {} }
