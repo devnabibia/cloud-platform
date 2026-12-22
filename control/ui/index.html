@@ -1,9 +1,62 @@
-<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Cloud console</title>
-<style>:root{color-scheme:light dark}body{font:15px system-ui;max-width:760px;margin:auto;padding:16px}input,button{font:inherit;padding:8px;margin:2px}li{margin:8px 0}pre{overflow:auto;max-height:50vh;border:1px solid #888;padding:8px}</style>
-<h1>Cloud console</h1>
-<input id="token" type="password" placeholder="API token"><button id="connect">Connect</button>
-<p id="msg"></p>
-<input id="image" placeholder="Image, e.g. nginx:1.27"><input id="ports" placeholder="Ports, e.g. 8081:80"><input id="volume" placeholder="Volume, e.g. data:/data"><textarea id="env" rows="3" placeholder="Env vars, one KEY=value per line" autocomplete="off"></textarea><button id="deploy">Deploy</button>
-<ul id="list"></ul><h2 id="title">Logs</h2><pre id="logs">Select a workload.</pre>
-<script src="/app.js"></script>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#101b33">
+  <meta name="description" content="Nabibia Cloud Platform control plane">
+  <title>Nabibia Cloud Platform</title>
+  <style>
+    :root{color-scheme:dark;--bg:#0b1220;--panel:#111d31;--panel2:#17253d;--line:#263650;--text:#edf3fc;--muted:#9aabc2;--blue:#6ea8fe;--silver:#c5d0df;--green:#53d6a0;--red:#ff7e86}
+    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif}
+    button,input,textarea{font:inherit}button{cursor:pointer;border:1px solid var(--line);background:var(--panel2);color:var(--text);border-radius:9px;padding:9px 13px;font-weight:600}button:hover{border-color:var(--blue)}button.primary{background:#285ca8;border-color:#3979d5}button.danger{color:#ffabb0}
+    input,textarea{width:100%;background:#0b1628;border:1px solid var(--line);border-radius:9px;color:var(--text);padding:11px;outline:none}input:focus,textarea:focus{border-color:var(--blue)}label{display:block;color:var(--muted);font-size:13px;margin:0 0 6px}
+    .shell{max-width:1240px;margin:auto;padding:28px 22px}.top{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:28px}.brand{display:flex;align-items:center;gap:12px}.mark{width:42px;height:42px;border:1px solid #526783;border-radius:12px;display:grid;place-items:center;color:var(--silver);font-weight:800;letter-spacing:-2px}.brand h1{font-size:18px;margin:0;letter-spacing:.2px}.brand p{margin:1px 0 0;color:var(--muted);font-size:12px}
+    .pill{border:1px solid var(--line);padding:6px 10px;border-radius:30px;color:var(--muted);font-size:12px}.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:20px 0}.stat,.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px}.stat{padding:17px}.stat span{color:var(--muted);font-size:13px}.stat strong{display:block;font-size:27px;margin-top:7px;letter-spacing:-1px}.panel{padding:20px;margin-top:16px}.panel-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px}.panel h2{font-size:16px;margin:0}.muted{color:var(--muted)}.row{display:flex;gap:10px;align-items:center}.stack{display:grid;gap:14px}.formgrid{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px}.formgrid .wide{grid-column:1/-1}.actions{display:flex;gap:8px;flex-wrap:wrap}.tablewrap{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}th,td{text-align:left;padding:12px 10px;border-bottom:1px solid var(--line);font-size:13px}th{color:var(--muted);font-weight:600}td .sub{display:block;color:var(--muted);font-size:12px}.status{display:inline-flex;align-items:center;gap:7px;color:var(--silver);text-transform:capitalize}.dot{width:7px;height:7px;border-radius:50%;background:var(--muted)}.status.running .dot{background:var(--green)}.status.error .dot{background:var(--red)}pre{white-space:pre-wrap;overflow:auto;max-height:360px;background:#08111f;border:1px solid var(--line);border-radius:10px;padding:14px;color:#c9d8ed;font:12px/1.6 ui-monospace,monospace}.notice{padding:11px 13px;border-radius:9px;background:#172b49;color:#c9dcfa;margin:12px 0}.error{color:#ff9da4}.hidden{display:none!important}.empty{text-align:center;padding:34px;color:var(--muted)}.footer{padding:24px 0;color:#75869f;font-size:12px;text-align:center}
+    @media(max-width:800px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.formgrid{grid-template-columns:1fr 1fr}.formgrid .wide{grid-column:1/-1}}@media(max-width:520px){.shell{padding:18px 13px}.top{align-items:flex-start}.top .pill{display:none}.grid{gap:9px}.stat{padding:13px}.stat strong{font-size:22px}.panel{padding:14px}.formgrid{grid-template-columns:1fr}.formgrid .wide{grid-column:auto}}
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header class="top">
+      <div class="brand"><div class="mark">NC</div><div><h1>Nabibia Cloud Platform</h1><p>Infrastructure control plane</p></div></div>
+      <span class="pill" id="connection">Not connected</span>
+    </header>
+    <section class="panel" id="auth-panel">
+      <div class="panel-head"><h2>Connect to your platform</h2><span class="muted">Secure session</span></div>
+      <div class="row"><input id="token" type="password" placeholder="Platform or team access token" autocomplete="current-password"><button class="primary" id="connect">Connect</button></div>
+      <p class="muted" style="font-size:12px;margin:10px 0 0">Your token is kept only in this browser tab's session storage. Never share it.</p>
+    </section>
+    <section id="workspace" class="hidden">
+      <div class="grid">
+        <article class="stat"><span>Total workloads</span><strong id="total">0</strong></article>
+        <article class="stat"><span>Running</span><strong id="running">0</strong></article>
+        <article class="stat"><span>Pending</span><strong id="pending">0</strong></article>
+        <article class="stat"><span>Errors</span><strong id="errors">0</strong></article>
+      </div>
+      <section class="panel">
+        <div class="panel-head"><div><h2>Deploy a workload</h2><span class="muted" style="font-size:12px">Launch a container on an available node</span></div></div>
+        <div class="formgrid">
+          <div><label for="image">Container image</label><input id="image" placeholder="nginx:1.27" autocomplete="off"></div>
+          <div><label for="ports">Host:container port</label><input id="ports" placeholder="8081:80"></div>
+          <div><label for="volume">Persistent volume</label><input id="volume" placeholder="data:/var/lib/data"></div>
+          <div class="wide"><label for="env">Environment variables (KEY=value, one per line)</label><textarea id="env" rows="3" placeholder="APP_ENV=production&#10;LOG_LEVEL=info" autocomplete="off"></textarea></div>
+          <div class="wide actions"><button class="primary" id="deploy">Deploy workload</button><button id="refresh">Refresh</button><button id="disconnect">Disconnect</button></div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><div><h2>Workloads</h2><span class="muted" style="font-size:12px">Your team's containers and deployment status</span></div><input id="filter" style="max-width:240px" placeholder="Filter workloads…"></div>
+        <div class="tablewrap"><table><thead><tr><th>Workload</th><th>Status</th><th>Node</th><th>Port</th><th>Actions</th></tr></thead><tbody id="list"></tbody></table></div>
+        <div class="empty hidden" id="empty">No workloads yet. Deploy your first container above.</div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><h2 id="log-title">Container logs</h2><span class="muted" style="font-size:12px">Latest available output</span></div>
+        <pre id="logs">Select Logs on a workload to view its output.</pre>
+      </section>
+    </section>
+    <p id="message" class="notice hidden" role="status"></p>
+    <footer class="footer">Developed by Nabibia Systems</footer>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>
