@@ -24,6 +24,9 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: cli/package-lock.json
+      - name: Build dashboard bundle
+        working-directory: control
+        run: ./build-ui.sh
       - name: Test control plane
         working-directory: control
         run: |
