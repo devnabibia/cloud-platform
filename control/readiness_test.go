@@ -10,7 +10,7 @@ func TestReadinessEndpointWhenUsingLocalState(t *testing.T) {
 	stateDB = nil
 	defer func() { stateDB = oldDB }()
 
-	m := routes("api-token-for-readiness-test", "node-token-for-readiness-test")
+	m := routes("api-token-for-readiness-test", map[string]string{"node-1": "node-token-for-readiness-test"})
 	rec := httptest.NewRecorder()
 	m.ServeHTTP(rec, httptest.NewRequest("GET", "/readyz", nil))
 	if rec.Code != 200 {
