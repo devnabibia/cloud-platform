@@ -10,7 +10,7 @@ import (
 
 func TestTeamIsolation(t *testing.T) {
 	file = filepath.Join(t.TempDir(), "s.json")
-	m := routes("admin", "node")
+	m := routes("admin", map[string]string{"node": "node-token-for-tests-1234567890"})
 	items["a"] = &Workload{ID: "a", Team: "red"}
 	users["bo"] = User{Team: "blue", Hash: hash("bo-token")}
 	do := func(method, path, token string) (int, string) {
