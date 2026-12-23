@@ -6,7 +6,7 @@ A self-hostable container deployment control plane built with Go, Rust and TypeS
 
 ## What is included
 
-- Go control plane with bearer-token authentication, team-scoped workloads and a persistent JSON state store.
+- Go control plane with bearer-token authentication, team-scoped workloads and PostgreSQL-backed state (with JSON-file fallback for development).
 - Rust node agent that polls the control plane, starts/stops Docker containers and forwards recent logs.
 - TypeScript CLI for deployments and team-user administration.
 - Browser console for deployments, workload status, filtering and logs.
@@ -57,7 +57,7 @@ docker compose logs -f
 
 4. Open `https://cloud.example.com` and connect with the `API_TOKEN` value from your private `.env` file.
 
-The first agent is configured as `node-1`. To add more nodes, run the agent image on another Docker host with `CONTROL_URL`, a unique `NODE_NAME`, and the same `NODE_TOKEN`. Keep the Docker socket private.
+For a durable deployment, configure `DATABASE_URL` with a PostgreSQL connection string and keep `SECRET_ENCRYPTION_KEY` in a protected secret store. Generate the key with `openssl rand -hex 32`; back it up separately from the database. The control plane imports existing JSON state into PostgreSQL on first startup when the database is empty.\n\nThe first agent is configured as `node-1`. To add more nodes, run the agent image on another Docker host with `CONTROL_URL`, a unique `NODE_NAME`, and the same `NODE_TOKEN`. Keep the Docker socket private.
 
 ## CLI
 
@@ -91,7 +91,9 @@ For a workload without a published port, use `0:0`. For a persistent named volum
 | `API_TOKEN` | Yes | Platform administrator token (minimum 24 characters) |
 | `NODE_TOKEN` | Yes | Agent authentication token, different from API_TOKEN |
 | `TEAM_QUOTA` | No | Maximum workloads per team; defaults to 10 |
-| `STATE_FILE` | No | Control-plane state path; defaults to `state.json` |
+| `STATE_FILE` | No | JSON fallback state path; defaults to `state.json` |
+| `DATABASE_URL` | No | PostgreSQL connection URL; enables database-backed state |
+| `SECRET_ENCRYPTION_KEY` | Required for PostgreSQL and encrypted workload env values | 32-byte key encoded as 64 hexadecimal characters |
 | `ADDR` | No | HTTP listen address; defaults to `:8080` |
 | `CONTROL_URL` | Agent | Control-plane URL reachable by the node |
 | `NODE_NAME` | Agent | Unique node identifier |
@@ -130,8 +132,8 @@ This MVP requires trusted operators and trusted tenants. In particular:
 - Docker bridge networks reduce direct container-to-container reachability, but do not provide VM-grade isolation. Published host ports may be internet-accessible; use host/cloud firewalls.
 - The API token is a bearer credential. Use HTTPS, keep it out of source control and rotate it if exposed. The browser stores the token in tab-scoped session storage.
 - Agent sync accepts only known lifecycle states, node identifiers are validated, and each forwarded log entry is limited to 64 KiB. These limits reduce accidental or malformed payloads; they are not a substitute for tenant isolation.
-- Workload environment variables are stored in the control-plane state file. They are masked in API responses, but are not encrypted at rest in this version.
-- State is stored in JSON files, not a highly available database. Back up the data volume and test restore procedures.
+- Workload environment variables are encrypted with AES-256-GCM before state is written to PostgreSQL or the JSON fallback. Set `SECRET_ENCRYPTION_KEY` to 64 hex characters (32 random bytes). Keep a protected backup: losing the key makes stored workload environment values unrecoverable. Existing plaintext values are encrypted on the next successful state save.
+- Set `DATABASE_URL` to use PostgreSQL; the control plane creates its single-row state table automatically and imports existing JSON state on first startup. Without it, JSON-file storage remains available for local development. PostgreSQL improves durability but is not yet a high-availability architecture; configure backups and test restores.
 - Node loss, rescheduling, duplicate execution, port collisions and persistent-volume recovery need production-grade orchestration and safeguards before handling important workloads.
 - There is no billing, subscription management, image registry, VM provisioning, managed Kubernetes, automatic backups, usage metering or SLA in this MVP.
 
