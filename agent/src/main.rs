@@ -16,19 +16,22 @@ fn docker(args: &[&str]) -> Result<String, String> {
 }
 
 /// id -> container state, only for containers this node owns.
+fn normalize_state(state: &str) -> &'static str {
+    match state {
+        "running" => "running",
+        "created" => "created",
+        "exited" | "dead" => "exited",
+        "restarting" => "pending",
+        _ => "error",
+    }
+}
+
 fn running(node: &str) -> Result<HashMap<String, String>, String> {
     let filter = format!("label=ncp.node={node}");
     let out = docker(&["ps", "-a", "--filter", &filter, "--format", "{{.Label \"ncp.id\"}} {{.State}}"])?;
-    Ok(out.lines().filter_map(|l| l.split_once(' ')).map(|(id, state)| {
-        let normalized = match state {
-            "running" => "running",
-            "created" => "created",
-            "exited" | "dead" => "exited",
-            "restarting" => "pending",
-            _ => "error",
-        };
-        (id.to_string(), normalized.to_string())
-    }).collect())
+    Ok(out.lines().filter_map(|l| l.split_once(' '))
+        .map(|(id, state)| (id.to_string(), normalize_state(state).to_string()))
+        .collect())
 }
 
 /// Convert the API's name:/container/path syntax into a Docker named-volume mount.
@@ -145,7 +148,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::volume_mount;
+    use super::{normalize_state, volume_mount};
 
     #[test]
     fn persistent_volume_mount_preserves_container_path() {
@@ -160,5 +163,14 @@ mod tests {
     #[test]
     fn empty_volume_is_omitted() {
         assert_eq!(volume_mount("blue", ""), None);
+    }
+
+    #[test]
+    fn stopped_containers_are_classified_for_reconciliation() {
+        assert_eq!(normalize_state("running"), "running");
+        assert_eq!(normalize_state("exited"), "exited");
+        assert_eq!(normalize_state("dead"), "exited");
+        assert_eq!(normalize_state("restarting"), "pending");
+        assert_eq!(normalize_state("paused"), "error");
     }
 }
