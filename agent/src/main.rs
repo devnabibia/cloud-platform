@@ -19,7 +19,16 @@ fn docker(args: &[&str]) -> Result<String, String> {
 fn running(node: &str) -> Result<HashMap<String, String>, String> {
     let filter = format!("label=ncp.node={node}");
     let out = docker(&["ps", "-a", "--filter", &filter, "--format", "{{.Label \"ncp.id\"}} {{.State}}"])?;
-    Ok(out.lines().filter_map(|l| l.split_once(' ')).map(|(a, b)| (a.into(), b.into())).collect())
+    Ok(out.lines().filter_map(|l| l.split_once(' ')).map(|(id, state)| {
+        let normalized = match state {
+            "running" => "running",
+            "created" => "created",
+            "exited" | "dead" => "exited",
+            "restarting" => "pending",
+            _ => "error",
+        };
+        (id.to_string(), normalized.to_string())
+    }).collect())
 }
 
 /// Convert the API's name:/container/path syntax into a Docker named-volume mount.
@@ -31,6 +40,10 @@ fn volume_mount(team: &str, volume: &str) -> Option<(String, String)> {
 }
 
 fn start(node: &str, w: &Workload) -> Result<String, String> {
+    // Remove a stopped/failed prior instance before recreating the desired workload.
+    // The caller only invokes start for workloads not currently running.
+    let name = format!("ncp-{}", w.id);
+    let _ = docker(&["rm", "-f", &name]);
     // One bridge network per team; Docker blocks traffic between bridges.
     let net = if w.team.is_empty() { "ncp-admin".to_string() } else { format!("ncp-team-{}", w.team) };
     if docker(&["network", "inspect", &net]).is_err() {
@@ -38,7 +51,6 @@ fn start(node: &str, w: &Workload) -> Result<String, String> {
             docker(&["network", "inspect", &net]).map_err(|_| e)?;
         }
     }
-    let name = format!("ncp-{}", w.id);
     let id = format!("ncp.id={}", w.id);
     let owner = format!("ncp.node={node}");
     let ports = format!("{}:{}", w.host_port, w.port);
@@ -108,7 +120,7 @@ fn main() {
                         if let Err(e) = http.post(&format!("{url}/agent/{node}/logs"))
                             .set("Authorization", &format!("Bearer {token}"))
                             .send_json(&logs) { eprintln!("logs: {e}"); }
-                        for w in want.into_iter().filter(|w| !have.contains_key(&w.id)) {
+                        for w in want.into_iter().filter(|w| have.get(&w.id).map(|state| state != "running").unwrap_or(true)) {
                             if !starting.lock().unwrap().insert(w.id.clone()) { continue; }
                             let (node, starting, errors) = (node.clone(), starting.clone(), errors.clone());
                             thread::spawn(move || {
