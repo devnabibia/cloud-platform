@@ -24,6 +24,9 @@ var (
 func usersFile() string { return file + ".users" }
 
 func loadUsers() error {
+	if stateDB != nil {
+		return nil
+	}
 	b, err := os.ReadFile(usersFile())
 	if os.IsNotExist(err) {
 		return nil
@@ -34,16 +37,7 @@ func loadUsers() error {
 	return json.Unmarshal(b, &users)
 }
 
-func saveUsers() error {
-	b, err := json.Marshal(users)
-	if err != nil {
-		return err
-	}
-	if err = os.WriteFile(usersFile()+".tmp", b, 0600); err != nil {
-		return err
-	}
-	return os.Rename(usersFile()+".tmp", usersFile())
-}
+func saveUsers() error { return persistState() }
 
 func hash(token string) string {
 	h := sha256.Sum256([]byte(token))
@@ -60,7 +54,7 @@ func member(admin string, h http.HandlerFunc) http.HandlerFunc {
 			sum := hash(got[7:])
 			mu.Lock()
 			for _, u := range users {
-				if u.Hash == sum {
+				if subtle.ConstantTimeCompare([]byte(u.Hash), []byte(sum)) == 1 {
 					team, ok = u.Team, true
 				}
 			}
@@ -112,6 +106,8 @@ func userRoutes(m *http.ServeMux, admin string) {
 			reply(w, 500, map[string]string{"error": "could not save"})
 			return
 		}
+		recordAudit("admin", "user.create", in.Name)
+		if err := saveUsers(); err != nil { /* state change is already durable; next save will include the event */ }
 		reply(w, 201, map[string]string{"name": in.Name, "team": in.Team, "token": token})
 	}))
 	m.HandleFunc("DELETE /v1/users/{name}", auth(admin, func(w http.ResponseWriter, r *http.Request) {
@@ -129,6 +125,8 @@ func userRoutes(m *http.ServeMux, admin string) {
 			reply(w, 500, map[string]string{"error": "could not save"})
 			return
 		}
+		recordAudit("admin", "user.delete", name)
+		if err := saveUsers(); err != nil { /* state change is already durable; next save will include the event */ }
 		reply(w, 200, map[string]string{"removed": name})
 	}))
 }

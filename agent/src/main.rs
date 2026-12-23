@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::{io::Write, os::unix::fs::OpenOptionsExt};
-use std::{env, process::Command, thread, time::Duration};
+use std::{env, process::Command, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 
 #[derive(serde::Deserialize)]
 struct Workload { id: String, image: String, port: u16, host_port: u16, #[serde(default)] team: String, #[serde(default)] volume: String, #[serde(default)] env: HashMap<String, String> }
@@ -16,40 +16,74 @@ fn docker(args: &[&str]) -> Result<String, String> {
 }
 
 /// id -> container state, only for containers this node owns.
+fn retry_delay(attempt: u32) -> Duration {
+    let exponent = attempt.saturating_sub(1).min(4);
+    Duration::from_secs((5u64 << exponent).min(60))
+}
+
+fn normalize_state(state: &str) -> &'static str {
+    match state {
+        "running" => "running",
+        "created" => "created",
+        "exited" | "dead" => "exited",
+        "restarting" => "pending",
+        _ => "error",
+    }
+}
+
 fn running(node: &str) -> Result<HashMap<String, String>, String> {
     let filter = format!("label=ncp.node={node}");
     let out = docker(&["ps", "-a", "--filter", &filter, "--format", "{{.Label \"ncp.id\"}} {{.State}}"])?;
-    Ok(out.lines().filter_map(|l| l.split_once(' ')).map(|(a, b)| (a.into(), b.into())).collect())
+    Ok(out.lines().filter_map(|l| l.split_once(' '))
+        .map(|(id, state)| (id.to_string(), normalize_state(state).to_string()))
+        .collect())
+}
+
+/// Convert the API's name:/container/path syntax into a Docker named-volume mount.
+fn volume_mount(team: &str, volume: &str) -> Option<(String, String)> {
+    if volume.is_empty() { return None; }
+    let (name, target) = volume.split_once(':')?;
+    let owner = if team.is_empty() { "admin" } else { team };
+    Some((format!("ncp-vol-{owner}-{name}"), target.to_string()))
 }
 
 fn start(node: &str, w: &Workload) -> Result<String, String> {
+    // Remove a stopped/failed prior instance before recreating the desired workload.
+    // The caller only invokes start for workloads not currently running.
+    let name = format!("ncp-{}", w.id);
+    let _ = docker(&["rm", "-f", &name]);
     // One bridge network per team; Docker blocks traffic between bridges.
     let net = if w.team.is_empty() { "ncp-admin".to_string() } else { format!("ncp-team-{}", w.team) };
     if docker(&["network", "inspect", &net]).is_err() {
-        // Another start may create it first, so only fail if it is still missing.
         if let Err(e) = docker(&["network", "create", &net]) {
             docker(&["network", "inspect", &net]).map_err(|_| e)?;
         }
     }
-    let name = format!("ncp-{}", w.id);
     let id = format!("ncp.id={}", w.id);
     let owner = format!("ncp.node={node}");
     let ports = format!("{}:{}", w.host_port, w.port);
     let mut a = vec!["run", "-d", "--network", &net, "--name", &name, "--label", &id, "--label", &owner,
-        "--restart", "unless-stopped", "--memory", "512m", "--cpus", "1", "--pids-limit", "256",
-        "--security-opt", "no-new-privileges"];
+        "--restart", "unless-stopped", "--memory", "512m", "--memory-swap", "512m",
+        "--cpus", "1", "--pids-limit", "256", "--ulimit", "nofile=1024:2048", "--init",
+        "--cap-drop", "ALL", "--security-opt", "no-new-privileges"]; // Docker applies its default seccomp profile unless overridden.
     if w.host_port != 0 { a.extend(["-p", &ports]); }
-    let volume = format!("ncp-vol.{}.{}", w.team, w.volume);
-    if !w.volume.is_empty() { a.extend(["-v", &volume]); }
-    // A private file keeps values out of the process list. Never set them on the
-    // docker CLI's own environment: a tenant could then redirect it (DOCKER_HOST).
-    let path = env::temp_dir().join(format!("ncp-{}.env", w.id));
-    let file = path.to_string_lossy().into_owned();
-    let _ = std::fs::remove_file(&path);
+    let mount = volume_mount(&w.team, &w.volume);
+    let mount_arg = mount.as_ref().map(|(name, target)| format!("{name}:{target}"));
+    if let Some(ref spec) = mount_arg { a.extend(["-v", spec]); }
+
+    // A private, unique file keeps values out of the process list. Never set
+    // them on the Docker CLI's own environment (for example, DOCKER_HOST).
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)
+        .map_err(|e| e.to_string())?.as_nanos();
+    let path = env::temp_dir().join(format!("ncp-{}-{}-{stamp}.env", std::process::id(), w.id));
     let text: String = w.env.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
-    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)
-        .and_then(|mut f| f.write_all(text.as_bytes()))
-        .map_err(|e| e.to_string())?;
+    let write_result = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)
+        .and_then(|mut f| f.write_all(text.as_bytes()));
+    if let Err(e) = write_result {
+        let _ = std::fs::remove_file(&path);
+        return Err(e.to_string());
+    }
+    let file = path.to_string_lossy().into_owned();
     a.extend(["--env-file", &file, &w.image]);
     let result = docker(&a);
     let _ = std::fs::remove_file(&path);
@@ -74,7 +108,7 @@ fn main() {
     let (url, token, node) = (get("CONTROL_URL"), get("NODE_TOKEN"), get("NODE_NAME"));
     let http = ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).build();
     let errors: Arc<Mutex<HashMap<String, String>>> = Arc::default();
-    // Starts run in threads so a slow image pull never blocks the heartbeat.
+    let retries: Arc<Mutex<HashMap<String, (Instant, u32)>>> = Arc::default();
     let starting: Arc<Mutex<HashSet<String>>> = Arc::default();
     loop {
         match running(&node) {
@@ -88,12 +122,14 @@ fn main() {
                     .map_err(|e| e.to_string())
                     .and_then(|r| r.into_json::<Vec<Workload>>().map_err(|e| e.to_string()));
                 match res {
-                    // Keep containers running if the control plane is unreachable.
                     Err(e) => eprintln!("sync: {e}"),
                     Ok(want) => {
-                        for id in have.keys().filter(|id| !want.iter().any(|w| &w.id == *id)) {
+                        let desired: HashSet<String> = want.iter().map(|w| w.id.clone()).collect();
+                        for id in have.keys().filter(|id| !desired.contains(*id)) {
                             if let Err(e) = docker(&["rm", "-f", &format!("ncp-{id}")]) { eprintln!("rm: {e}"); }
                         }
+                        errors.lock().unwrap().retain(|id, _| desired.contains(id));
+                        retries.lock().unwrap().retain(|id, _| desired.contains(id));
                         let logs: HashMap<&str, String> = want.iter()
                             .filter(|w| have.contains_key(&w.id))
                             .map(|w| (w.id.as_str(), tail(&w.id)))
@@ -101,16 +137,25 @@ fn main() {
                         if let Err(e) = http.post(&format!("{url}/agent/{node}/logs"))
                             .set("Authorization", &format!("Bearer {token}"))
                             .send_json(&logs) { eprintln!("logs: {e}"); }
-                        for w in want.into_iter().filter(|w| !have.contains_key(&w.id)) {
-                            if !starting.lock().unwrap().insert(w.id.clone()) { continue; }
-                            let (node, starting, errors) = (node.clone(), starting.clone(), errors.clone());
+                        for w in want.into_iter().filter(|w| have.get(&w.id).map(|state| state != "running" && state != "pending").unwrap_or(true)) {
+                            let due = retries.lock().unwrap().get(&w.id)
+                                .map(|(at, _)| *at <= Instant::now()).unwrap_or(true);
+                            if !due || !starting.lock().unwrap().insert(w.id.clone()) { continue; }
+                            let (node, starting, errors, retries) =
+                                (node.clone(), starting.clone(), errors.clone(), retries.clone());
                             thread::spawn(move || {
                                 match start(&node, &w) {
-                                    Ok(_) => { errors.lock().unwrap().remove(&w.id); }
+                                    Ok(_) => {
+                                        errors.lock().unwrap().remove(&w.id);
+                                        retries.lock().unwrap().remove(&w.id);
+                                    }
                                     Err(e) => {
                                         eprintln!("start {}: {e}", w.id);
                                         let _ = docker(&["rm", "-f", &format!("ncp-{}", w.id)]);
                                         errors.lock().unwrap().insert(w.id.clone(), "error".into());
+                                        let mut retry = retries.lock().unwrap();
+                                        let attempt = retry.get(&w.id).map(|(_, count)| count.saturating_add(1)).unwrap_or(1);
+                                        retry.insert(w.id.clone(), (Instant::now() + retry_delay(attempt), attempt));
                                     }
                                 }
                                 starting.lock().unwrap().remove(&w.id);
@@ -121,5 +166,44 @@ fn main() {
             }
         }
         thread::sleep(Duration::from_secs(5));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{normalize_state, retry_delay, volume_mount};
+
+    #[test]
+    fn persistent_volume_mount_preserves_container_path() {
+        assert_eq!(volume_mount("blue", "db:/var/lib/postgres"), Some(("ncp-vol-blue-db".into(), "/var/lib/postgres".into())));
+    }
+
+    #[test]
+    fn admin_volumes_have_valid_names() {
+        assert_eq!(volume_mount("", "cache:/cache"), Some(("ncp-vol-admin-cache".into(), "/cache".into())));
+    }
+
+    #[test]
+    fn empty_volume_is_omitted() {
+        assert_eq!(volume_mount("blue", ""), None);
+    }
+
+    #[test]
+    fn retry_backoff_is_bounded() {
+        assert_eq!(retry_delay(1), std::time::Duration::from_secs(5));
+        assert_eq!(retry_delay(2), std::time::Duration::from_secs(10));
+        assert_eq!(retry_delay(3), std::time::Duration::from_secs(20));
+        assert_eq!(retry_delay(4), std::time::Duration::from_secs(40));
+        assert_eq!(retry_delay(5), std::time::Duration::from_secs(60));
+        assert_eq!(retry_delay(100), std::time::Duration::from_secs(60));
+    }
+
+    #[test]
+    fn stopped_containers_are_classified_for_reconciliation() {
+        assert_eq!(normalize_state("running"), "running");
+        assert_eq!(normalize_state("exited"), "exited");
+        assert_eq!(normalize_state("dead"), "exited");
+        assert_eq!(normalize_state("restarting"), "pending");
+        assert_eq!(normalize_state("paused"), "error");
     }
 }
