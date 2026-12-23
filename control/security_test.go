@@ -20,12 +20,14 @@ func TestAgentRejectsUnknownWorkloadStatus(t *testing.T) {
 
 func TestNodeCredentialCannotImpersonateAnotherNode(t *testing.T) {
 	m := routes("admin-token", map[string]string{"node-1": "node-token", "node-2": "other-node-token"})
-	r := httptest.NewRequest("POST", "/agent/node-2/sync", strings.NewReader("{}"))
-	r.Header.Set("Authorization", "Bearer node-token")
-	w := httptest.NewRecorder()
-	m.ServeHTTP(w, r)
-	if w.Code != http.StatusUnauthorized {
-		t.Fatalf("expected node impersonation to fail, got %d", w.Code)
+	for _, endpoint := range []string{"/agent/node-2/sync", "/agent/node-2/logs"} {
+		r := httptest.NewRequest("POST", endpoint, strings.NewReader("{}"))
+		r.Header.Set("Authorization", "Bearer node-token")
+		w := httptest.NewRecorder()
+		m.ServeHTTP(w, r)
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("expected node impersonation at %s to fail, got %d", endpoint, w.Code)
+		}
 	}
 }
 
