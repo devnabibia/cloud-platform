@@ -14,6 +14,7 @@ A self-hostable container deployment control plane built with Go, Rust and TypeS
 - Team workload quotas and per-team Docker bridge networks.
 - API security headers, bounded agent log ingestion and validated node status reports.
 - Separate liveness and readiness probes, plus graceful control-plane shutdown.
+- Stale node heartbeats are pruned and the in-memory node registry has a fixed capacity.
 - Aggregate workload overview endpoint with team-scoped counts.
 - Bounded platform audit history for workload and user administration, available only to the platform admin.
 
