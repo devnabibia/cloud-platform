@@ -11,7 +11,7 @@ var ui embed.FS
 
 var logs = map[string]string{} // guarded by mu; not persisted
 
-func uiRoutes(m *http.ServeMux, api, node string) {
+func uiRoutes(m *http.ServeMux, api string, nodeTokens map[string]string) {
 	static := func(name, kind string) http.HandlerFunc {
 		return func(w http.ResponseWriter, _ *http.Request) {
 			b, _ := ui.ReadFile(name)
@@ -32,7 +32,7 @@ func uiRoutes(m *http.ServeMux, api, node string) {
 		}
 		reply(w, 200, map[string]string{"logs": logs[id]})
 	}))
-	m.HandleFunc("POST /agent/{node}/logs", auth(node, func(w http.ResponseWriter, r *http.Request) {
+	m.HandleFunc("POST /agent/{node}/logs", nodeAuth(nodeTokens, func(w http.ResponseWriter, r *http.Request) {
 		var in map[string]string
 		if json.NewDecoder(r.Body).Decode(&in) != nil || len(in) > 1000 {
 			reply(w, 400, map[string]string{"error": "invalid log payload"})
