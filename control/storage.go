@@ -158,10 +158,6 @@ func cloneForStorage() (diskState, error) {
 		if item.Env != nil {
 			copyItem.Env = make(map[string]string, len(item.Env))
 			for key, value := range item.Env {
-				if strings.HasPrefix(value, "enc:v1:") {
-					copyItem.Env[key] = value
-					continue
-				}
 				encrypted, err := encryptValue(value)
 				if err != nil {
 					return diskState{}, err
