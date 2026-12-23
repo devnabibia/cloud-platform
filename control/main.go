@@ -40,7 +40,19 @@ var (
 	imageRe = regexp.MustCompile(`^[a-z0-9][a-zA-Z0-9._/:@-]{0,254}$`)
 )
 
-const ttl = 30 * time.Second
+const (
+	ttl = 30 * time.Second
+	maxNodes = 1000
+)
+
+// pruneStaleNodes bounds heartbeat memory and removes nodes that have missed their TTL.
+func pruneStaleNodes(heartbeats map[string]time.Time, now time.Time) {
+	for name, seen := range heartbeats {
+		if now.Sub(seen) >= ttl {
+			delete(heartbeats, name)
+		}
+	}
+}
 
 var (
 	envKeyRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
@@ -283,7 +295,13 @@ func routes(api, node string) *http.ServeMux {
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		nodes[name] = time.Now()
+		now := time.Now()
+		pruneStaleNodes(nodes, now)
+		if _, exists := nodes[name]; !exists && len(nodes) >= maxNodes {
+			reply(w, 503, map[string]string{"error": "node capacity reached"})
+			return
+		}
+		nodes[name] = now
 		schedule()
 		out := []Workload{}
 		statusChanged := false
