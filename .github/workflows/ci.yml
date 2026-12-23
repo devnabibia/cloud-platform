@@ -24,6 +24,8 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: cli/package-lock.json
+      - name: Validate operational scripts
+        run: sh -n scripts/backup-docker-volume.sh scripts/restore-docker-volume.sh
       - name: Build dashboard bundle
         working-directory: control
         run: sh ./build-ui.sh
