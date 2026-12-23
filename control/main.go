@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/rand"
 	"crypto/subtle"
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"log"
@@ -10,6 +11,8 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"os/signal"
+	"syscall"
 	"strconv"
 	"strings"
 	"sync"
@@ -182,6 +185,17 @@ func securityHeaders(next http.Handler) http.Handler {
 func routes(api, node string) *http.ServeMux {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
+	m.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
+		if stateDB != nil {
+			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			defer cancel()
+			if err := stateDB.PingContext(ctx); err != nil {
+				reply(w, 503, map[string]string{"status": "not_ready"})
+				return
+			}
+		}
+		reply(w, 200, map[string]string{"status": "ready"})
+	})
 	m.HandleFunc("GET /v1/workloads", member(api, func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -339,5 +353,17 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    1 << 20,
 	}
-	log.Fatal(s.ListenAndServe())
+	shutdownCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-shutdownCtx.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := s.Shutdown(ctx); err != nil {
+			log.Printf("graceful shutdown: %v", err)
+		}
+	}()
+	if err := s.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		log.Fatal(err)
+	}
 }
