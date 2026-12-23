@@ -12,7 +12,7 @@ A self-hostable container deployment control plane built with Go, Rust and TypeS
 - Browser console for deployments, workload status, filtering and logs.
 - Docker Compose setup with Caddy-managed HTTPS.
 - Team workload quotas and per-team Docker bridge networks.
-- API security headers, bounded agent log ingestion and validated node status reports.
+- API security headers, bounded agent log ingestion and validated node status reports.\n- Separate liveness and readiness probes, plus graceful control-plane shutdown.
 - Aggregate workload overview endpoint with team-scoped counts.\n- Bounded platform audit history for workload and user administration, available only to the platform admin.
 
 ## Architecture
