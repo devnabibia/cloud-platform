@@ -45,7 +45,8 @@ Caddy -> Go control plane -> persistent state
 cat > .env <<EOF
 DOMAIN=cloud.example.com
 API_TOKEN=$(openssl rand -hex 32)
-NODE_TOKEN_NODE_1=$(openssl rand -hex 32)\nNODE_TOKENS="{\\"node-1\\":\\"${NODE_TOKEN_NODE_1}\\"}"
+NODE_TOKEN_NODE_1=$(openssl rand -hex 32)
+NODE_TOKENS="{\"node-1\":\"${NODE_TOKEN_NODE_1}\"}"
 TEAM_QUOTA=10
 EOF
 chmod 600 .env
