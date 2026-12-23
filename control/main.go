@@ -295,24 +295,25 @@ func main() {
 	if stateDB != nil {
 		defer stateDB.Close()
 	} else {
+		loadedCombinedState := false
 		b, err := os.ReadFile(file)
 		if err == nil {
 			var state diskState
 			if stateErr := json.Unmarshal(b, &state); stateErr == nil && state.Workloads != nil {
 				items, pins, users = state.Workloads, state.Pins, state.Users
+				loadedCombinedState = true
 			} else if legacyErr := json.Unmarshal(b, &items); legacyErr != nil {
 				log.Fatal(legacyErr)
 			}
 		} else if !os.IsNotExist(err) {
 			log.Fatal(err)
 		}
-		// Import legacy split state files when present.
-		if len(pins) == 0 {
+		// Import legacy split state files only for the older map-only format.
+		if !loadedCombinedState {
 			if p, err := os.ReadFile(file + ".pins"); err == nil {
 				if err = json.Unmarshal(p, &pins); err != nil { log.Fatal(err) }
 			} else if !os.IsNotExist(err) { log.Fatal(err) }
 		}
-		if len(users) == 0 {
 			if err := loadUsers(); err != nil { log.Fatal(err) }
 		}
 		if err := decryptWorkloadEnvs(items); err != nil { log.Fatal(err) }
