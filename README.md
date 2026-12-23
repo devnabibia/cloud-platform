@@ -138,7 +138,9 @@ This MVP requires trusted operators and trusted tenants. In particular:
 - Agent sync accepts only known lifecycle states, node identifiers are validated, and each forwarded log entry is limited to 64 KiB. These limits reduce accidental or malformed payloads; they are not a substitute for tenant isolation.
 - Workload environment variables are encrypted with AES-256-GCM before state is written to PostgreSQL or the JSON fallback. Set `SECRET_ENCRYPTION_KEY` to 64 hex characters (32 random bytes). Keep a protected backup: losing the key makes stored workload environment values unrecoverable. Existing plaintext values are encrypted on the next successful state save.
 - Set `DATABASE_URL` to use PostgreSQL; the control plane creates its single-row state table automatically and imports existing JSON state on first startup. Without it, JSON-file storage remains available for local development. PostgreSQL improves durability but is not yet a high-availability architecture; configure backups and test restores.
-- Node loss, rescheduling, duplicate execution, port collisions and persistent-volume recovery need production-grade orchestration and safeguards before handling important workloads.
+- The agent detects stopped containers and retries failed starts with bounded backoff (5–60 seconds). Stateless workloads can be reassigned to a live node after a heartbeat expires; this is best-effort reconciliation, not exactly-once scheduling.
+- Named Docker volumes are local to their original node and are pinned there. If that node is permanently lost, the volume data is not failed over or restored automatically. Back up volume data and plan recovery before using stateful workloads.
+- Node loss, duplicate execution, port collisions and persistent-volume recovery still need production-grade orchestration and safeguards before handling important workloads.
 - There is no billing, subscription management, image registry, VM provisioning, managed Kubernetes, automatic backups, usage metering or SLA in this MVP.
 
 ## License
