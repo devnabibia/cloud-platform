@@ -98,26 +98,7 @@ func env(k, d string) string {
 	return d
 }
 
-func save() error {
-	b, err := json.Marshal(items)
-	if err != nil {
-		return err
-	}
-	if err = os.WriteFile(file+".tmp", b, 0600); err != nil {
-		return err
-	}
-	if err = os.Rename(file+".tmp", file); err != nil {
-		return err
-	}
-	p, err := json.Marshal(pins)
-	if err != nil {
-		return err
-	}
-	if err = os.WriteFile(file+".pins.tmp", p, 0600); err != nil {
-		return err
-	}
-	return os.Rename(file+".pins.tmp", file+".pins")
-}
+func save() error { return persistState() }
 
 func reply(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -308,22 +289,37 @@ func main() {
 	if len(api) < 24 || len(node) < 24 || api == node {
 		log.Fatal("API_TOKEN and NODE_TOKEN must differ and be 24+ characters")
 	}
-	b, err := os.ReadFile(file)
-	if err == nil {
-		err = json.Unmarshal(b, &items)
-	}
-	if err != nil && !os.IsNotExist(err) {
+	if err := initStorage(); err != nil {
 		log.Fatal(err)
 	}
-	if p, err := os.ReadFile(file + ".pins"); err == nil {
-		if err = json.Unmarshal(p, &pins); err != nil {
+	if stateDB != nil {
+		defer stateDB.Close()
+	} else {
+		b, err := os.ReadFile(file)
+		if err == nil {
+			var state diskState
+			if err = json.Unmarshal(b, &state); err == nil {
+				items, pins, users = state.Workloads, state.Pins, state.Users
+			}
+		}
+		if err != nil && !os.IsNotExist(err) {
 			log.Fatal(err)
 		}
-	} else if !os.IsNotExist(err) {
-		log.Fatal(err)
-	}
-	if err := loadUsers(); err != nil {
-		log.Fatal(err)
+		// Import legacy split state files when present.
+		if len(items) == 0 {
+			if b, err := os.ReadFile(file); err == nil {
+				if err = json.Unmarshal(b, &items); err != nil { log.Fatal(err) }
+			} else if !os.IsNotExist(err) { log.Fatal(err) }
+		}
+		if len(pins) == 0 {
+			if p, err := os.ReadFile(file + ".pins"); err == nil {
+				if err = json.Unmarshal(p, &pins); err != nil { log.Fatal(err) }
+			} else if !os.IsNotExist(err) { log.Fatal(err) }
+		}
+		if len(users) == 0 {
+			if err := loadUsers(); err != nil { log.Fatal(err) }
+		}
+		if err := decryptWorkloadEnvs(items); err != nil { log.Fatal(err) }
 	}
 	s := &http.Server{
 		Addr:              env("ADDR", ":8080"),
