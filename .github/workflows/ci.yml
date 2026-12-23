@@ -27,6 +27,9 @@ jobs:
       - name: Build dashboard bundle
         working-directory: control
         run: sh ./build-ui.sh
+      - name: Resolve Go dependencies
+        working-directory: control
+        run: go mod tidy
       - name: Test control plane
         working-directory: control
         run: |
