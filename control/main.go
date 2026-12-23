@@ -203,7 +203,19 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-func routes(api, node string) *http.ServeMux {
+func nodeAuth(tokens map[string]string, h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		token, ok := tokens[r.PathValue("node")]
+		if !ok || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
+			reply(w, 401, map[string]string{"error": "unauthorized"})
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		h(w, r)
+	}
+}
+
+func routes(api string, nodeTokens map[string]string) *http.ServeMux {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	m.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
@@ -289,7 +301,7 @@ func routes(api, node string) *http.ServeMux {
 		reply(w, 200, public(old))
 	}))
 	// Agent sync: report statuses, receive desired workloads.
-	m.HandleFunc("POST /agent/{node}/sync", auth(node, func(w http.ResponseWriter, r *http.Request) {
+	m.HandleFunc("POST /agent/{node}/sync", nodeAuth(nodeTokens, func(w http.ResponseWriter, r *http.Request) {
 		var status map[string]string
 		name := r.PathValue("node")
 		if !nodeNameRe.MatchString(name) || json.NewDecoder(r.Body).Decode(&status) != nil || len(status) > 1000 {
@@ -338,9 +350,20 @@ func routes(api, node string) *http.ServeMux {
 }
 
 func main() {
-	api, node := os.Getenv("API_TOKEN"), os.Getenv("NODE_TOKEN")
-	if len(api) < 24 || len(node) < 24 || api == node {
-		log.Fatal("API_TOKEN and NODE_TOKEN must differ and be 24+ characters")
+	api := os.Getenv("API_TOKEN")
+	var nodeTokens map[string]string
+	if err := json.Unmarshal([]byte(os.Getenv("NODE_TOKENS")), &nodeTokens); err != nil || len(nodeTokens) == 0 {
+		log.Fatal("NODE_TOKENS must be a JSON object mapping each node name to its unique token")
+	}
+	if len(api) < 24 {
+		log.Fatal("API_TOKEN must be at least 24 characters")
+	}
+	seenTokens := map[string]bool{api: true}
+	for name, token := range nodeTokens {
+		if !nodeNameRe.MatchString(name) || len(token) < 24 || seenTokens[token] {
+			log.Fatalf("NODE_TOKENS contains an invalid node name, short token, or reused credential for %q", name)
+		}
+		seenTokens[token] = true
 	}
 	if err := initStorage(); err != nil {
 		log.Fatal(err)
@@ -380,7 +403,7 @@ func main() {
 	}
 	s := &http.Server{
 		Addr:              env("ADDR", ":8080"),
-		Handler:           securityHeaders(routes(api, node)),
+		Handler:           securityHeaders(routes(api, nodeTokens)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
