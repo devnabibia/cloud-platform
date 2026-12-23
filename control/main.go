@@ -311,12 +311,19 @@ func main() {
 		// Import legacy split state files only for the older map-only format.
 		if !loadedCombinedState {
 			if p, err := os.ReadFile(file + ".pins"); err == nil {
-				if err = json.Unmarshal(p, &pins); err != nil { log.Fatal(err) }
-			} else if !os.IsNotExist(err) { log.Fatal(err) }
+				if err = json.Unmarshal(p, &pins); err != nil {
+					log.Fatal(err)
+				}
+			} else if !os.IsNotExist(err) {
+				log.Fatal(err)
+			}
+			if err := loadUsers(); err != nil {
+				log.Fatal(err)
+			}
 		}
-			if err := loadUsers(); err != nil { log.Fatal(err) }
+		if err := decryptWorkloadEnvs(items); err != nil {
+			log.Fatal(err)
 		}
-		if err := decryptWorkloadEnvs(items); err != nil { log.Fatal(err) }
 	}
 	s := &http.Server{
 		Addr:              env("ADDR", ":8080"),
