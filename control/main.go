@@ -305,7 +305,7 @@ func main() {
 		if err == nil {
 			var state diskState
 			if stateErr := json.Unmarshal(b, &state); stateErr == nil && state.Workloads != nil {
-				items, pins, users = state.Workloads, state.Pins, state.Users
+				items, pins, users, auditEvents = state.Workloads, state.Pins, state.Users, state.Audit
 				loadedCombinedState = true
 			} else if legacyErr := json.Unmarshal(b, &items); legacyErr != nil {
 				log.Fatal(legacyErr)
