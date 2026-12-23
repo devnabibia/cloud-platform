@@ -62,7 +62,7 @@ docker compose logs -f
 
 For a durable deployment, configure `DATABASE_URL` with a PostgreSQL connection string and keep `SECRET_ENCRYPTION_KEY` in a protected secret store. Generate the key with `openssl rand -hex 32`; back it up separately from the database. The control plane imports existing JSON state into PostgreSQL on first startup when the database is empty.
 
-The first agent is configured as `node-1`. To add more nodes, run the agent image on another Docker host with `CONTROL_URL`, a unique `NODE_NAME`, and the same `NODE_TOKEN`. Keep the Docker socket private.
+The first agent is configured as `node-1`. Every agent must have its own unique token. The control plane reads the `NODE_TOKENS` JSON map; add a new node by generating a fresh token, adding its node-name/token pair to that map, and starting its agent with the matching `NODE_TOKEN` and unique `NODE_NAME`. Restart the control plane after changing the map. Never reuse a node token. Keep the Docker socket private.
 
 ## CLI
 
@@ -94,7 +94,7 @@ For a workload without a published port, use `0:0`. For a persistent named volum
 | --- | --- | --- |
 | `DOMAIN` | Yes for Compose | Public hostname used by Caddy |
 | `API_TOKEN` | Yes | Platform administrator token (minimum 24 characters) |
-| `NODE_TOKEN` | Yes | Agent authentication token, different from API_TOKEN |
+| `NODE_TOKENS` | Yes | JSON map of node names to unique agent tokens (minimum 24 characters each) |
 | `TEAM_QUOTA` | No | Maximum workloads per team; defaults to 10 |
 | `STATE_FILE` | No | JSON fallback state path; defaults to `state.json` |
 | `DATABASE_URL` | No | PostgreSQL connection URL; enables database-backed state |
@@ -136,7 +136,7 @@ This MVP requires trusted operators and trusted tenants. In particular:
 - The agent mounts the Docker socket. A compromised agent or workload with a Docker-socket path can gain host-level control. Never mount the socket into tenant containers.
 - Docker bridge networks reduce direct container-to-container reachability, but do not provide VM-grade isolation. Published host ports may be internet-accessible; use host/cloud firewalls.
 - The API token is a bearer credential. Use HTTPS, keep it out of source control and rotate it if exposed. The browser stores the token in tab-scoped session storage.
-- Agent sync accepts only known lifecycle states, node identifiers are validated, and each forwarded log entry is limited to 64 KiB. These limits reduce accidental or malformed payloads; they are not a substitute for tenant isolation.
+- Each node has a distinct bearer token; the control plane binds that credential to the node name, preventing one enrolled node from impersonating another. Agent sync accepts only known lifecycle states, node identifiers are validated, and each forwarded log entry is limited to 64 KiB. These limits reduce accidental or malformed payloads; they are not a substitute for tenant isolation.
 - Workload environment variables are encrypted with AES-256-GCM before state is written to PostgreSQL or the JSON fallback. Set `SECRET_ENCRYPTION_KEY` to 64 hex characters (32 random bytes). Keep a protected backup: losing the key makes stored workload environment values unrecoverable. Existing plaintext values are encrypted on the next successful state save.
 - Set `DATABASE_URL` to use PostgreSQL; the control plane creates its single-row state table automatically and imports existing JSON state on first startup. Without it, JSON-file storage remains available for local development. PostgreSQL improves durability but is not yet a high-availability architecture; configure backups and test restores.
 - The agent detects stopped containers and retries failed starts with bounded backoff (5–60 seconds). Stateless workloads can be reassigned to a live node after a heartbeat expires; this is best-effort reconciliation, not exactly-once scheduling.
