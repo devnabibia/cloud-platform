@@ -104,6 +104,27 @@ For a workload without a published port, use `0:0`. For a persistent named volum
 | `CONTROL_URL` | Agent | Control-plane URL reachable by the node |
 | `NODE_NAME` | Agent | Unique node identifier |
 
+## Persistent volume backups and recovery
+
+Named Docker volumes are local to the node that owns them. Back them up regularly and copy the resulting archives off the node. Stop or quiesce the workload before taking a backup if the application requires a consistent on-disk snapshot.
+
+Back up one platform volume (replace the name with the actual Docker volume, for example `ncp-vol-blue-db`):
+
+```bash
+mkdir -p ./backups
+sh scripts/backup-docker-volume.sh ncp-vol-blue-db ./backups
+```
+
+Restore an archive into an existing volume only after stopping the workload and verifying the archive. Restore overlays the volume contents; it does not delete files absent from the archive. The command requires an explicit confirmation:
+
+```bash
+CONFIRM_RESTORE=YES sh scripts/restore-docker-volume.sh ncp-vol-blue-db ./backups/ncp-vol-blue-db-YYYYMMDDTHHMMSSZ.tar.gz
+```
+
+Keep backups encrypted and off-host. Test restores on a separate volume before relying on them. These scripts back up Docker volume files; they do not provide application-aware database snapshots, cross-node replication, or automatic recovery.
+
+For PostgreSQL, use a regular database-native backup (for example `pg_dump --format=custom "$DATABASE_URL" > cloud-platform.dump`) and test restoration with `pg_restore`. Keep database backups and `SECRET_ENCRYPTION_KEY` in separate protected locations; an encrypted state backup is unusable without its original key.
+
 ## Development and tests
 
 Control plane:
