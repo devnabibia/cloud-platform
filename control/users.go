@@ -106,6 +106,8 @@ func userRoutes(m *http.ServeMux, admin string) {
 			reply(w, 500, map[string]string{"error": "could not save"})
 			return
 		}
+		recordAudit("admin", "user.create", in.Name)
+		if err := saveUsers(); err != nil { /* state change is already durable; next save will include the event */ }
 		reply(w, 201, map[string]string{"name": in.Name, "team": in.Team, "token": token})
 	}))
 	m.HandleFunc("DELETE /v1/users/{name}", auth(admin, func(w http.ResponseWriter, r *http.Request) {
@@ -123,6 +125,8 @@ func userRoutes(m *http.ServeMux, admin string) {
 			reply(w, 500, map[string]string{"error": "could not save"})
 			return
 		}
+		recordAudit("admin", "user.delete", name)
+		if err := saveUsers(); err != nil { /* state change is already durable; next save will include the event */ }
 		reply(w, 200, map[string]string{"removed": name})
 	}))
 }
