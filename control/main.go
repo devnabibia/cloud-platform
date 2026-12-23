@@ -185,7 +185,7 @@ func securityHeaders(next http.Handler) http.Handler {
 func routes(api, node string) *http.ServeMux {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
-	m.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
+	m.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		if stateDB != nil {
 			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 			defer cancel()
