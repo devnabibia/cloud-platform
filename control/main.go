@@ -298,19 +298,15 @@ func main() {
 		b, err := os.ReadFile(file)
 		if err == nil {
 			var state diskState
-			if err = json.Unmarshal(b, &state); err == nil {
+			if stateErr := json.Unmarshal(b, &state); stateErr == nil && state.Workloads != nil {
 				items, pins, users = state.Workloads, state.Pins, state.Users
+			} else if legacyErr := json.Unmarshal(b, &items); legacyErr != nil {
+				log.Fatal(legacyErr)
 			}
-		}
-		if err != nil && !os.IsNotExist(err) {
+		} else if !os.IsNotExist(err) {
 			log.Fatal(err)
 		}
 		// Import legacy split state files when present.
-		if len(items) == 0 {
-			if b, err := os.ReadFile(file); err == nil {
-				if err = json.Unmarshal(b, &items); err != nil { log.Fatal(err) }
-			} else if !os.IsNotExist(err) { log.Fatal(err) }
-		}
 		if len(pins) == 0 {
 			if p, err := os.ReadFile(file + ".pins"); err == nil {
 				if err = json.Unmarshal(p, &pins); err != nil { log.Fatal(err) }
