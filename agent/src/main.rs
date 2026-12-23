@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::{io::Write, os::unix::fs::OpenOptionsExt};
-use std::{env, process::Command, thread, time::{Duration, Instant}};
+use std::{env, process::Command, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 
 #[derive(serde::Deserialize)]
 struct Workload { id: String, image: String, port: u16, host_port: u16, #[serde(default)] team: String, #[serde(default)] volume: String, #[serde(default)] env: HashMap<String, String> }
@@ -70,15 +70,19 @@ fn start(node: &str, w: &Workload) -> Result<String, String> {
     let mount_arg = mount.as_ref().map(|(name, target)| format!("{name}:{target}"));
     if let Some(ref spec) = mount_arg { a.extend(["-v", spec]); }
 
-    // A private file keeps values out of the process list. Never set them on the
-    // docker CLI's own environment: a tenant could then redirect it (DOCKER_HOST).
-    let path = env::temp_dir().join(format!("ncp-{}.env", w.id));
-    let file = path.to_string_lossy().into_owned();
-    let _ = std::fs::remove_file(&path);
+    // A private, unique file keeps values out of the process list. Never set
+    // them on the Docker CLI's own environment (for example, DOCKER_HOST).
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)
+        .map_err(|e| e.to_string())?.as_nanos();
+    let path = env::temp_dir().join(format!("ncp-{}-{}-{stamp}.env", std::process::id(), w.id));
     let text: String = w.env.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
-    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)
-        .and_then(|mut f| f.write_all(text.as_bytes()))
-        .map_err(|e| e.to_string())?;
+    let write_result = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)
+        .and_then(|mut f| f.write_all(text.as_bytes()));
+    if let Err(e) = write_result {
+        let _ = std::fs::remove_file(&path);
+        return Err(e.to_string());
+    }
+    let file = path.to_string_lossy().into_owned();
     a.extend(["--env-file", &file, &w.image]);
     let result = docker(&a);
     let _ = std::fs::remove_file(&path);
@@ -132,7 +136,7 @@ fn main() {
                         if let Err(e) = http.post(&format!("{url}/agent/{node}/logs"))
                             .set("Authorization", &format!("Bearer {token}"))
                             .send_json(&logs) { eprintln!("logs: {e}"); }
-                        for w in want.into_iter().filter(|w| have.get(&w.id).map(|state| state != "running").unwrap_or(true)) {
+                        for w in want.into_iter().filter(|w| have.get(&w.id).map(|state| state != "running" && state != "pending").unwrap_or(true)) {
                             let due = retries.lock().unwrap().get(&w.id)
                                 .map(|(at, _)| *at <= Instant::now()).unwrap_or(true);
                             if !due || !starting.lock().unwrap().insert(w.id.clone()) { continue; }
