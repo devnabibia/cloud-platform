@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::{io::Write, os::unix::fs::OpenOptionsExt};
-use std::{env, process::Command, thread, time::Duration};
+use std::{env, process::Command, thread, time::{Duration, Instant}};
 
 #[derive(serde::Deserialize)]
 struct Workload { id: String, image: String, port: u16, host_port: u16, #[serde(default)] team: String, #[serde(default)] volume: String, #[serde(default)] env: HashMap<String, String> }
@@ -16,6 +16,11 @@ fn docker(args: &[&str]) -> Result<String, String> {
 }
 
 /// id -> container state, only for containers this node owns.
+fn retry_delay(attempt: u32) -> Duration {
+    let exponent = attempt.saturating_sub(1).min(4);
+    Duration::from_secs((5u64 << exponent).min(60))
+}
+
 fn normalize_state(state: &str) -> &'static str {
     match state {
         "running" => "running",
@@ -98,6 +103,7 @@ fn main() {
     let (url, token, node) = (get("CONTROL_URL"), get("NODE_TOKEN"), get("NODE_NAME"));
     let http = ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).build();
     let errors: Arc<Mutex<HashMap<String, String>>> = Arc::default();
+    let retries: Arc<Mutex<HashMap<String, (Instant, u32)>>> = Arc::default();
     let starting: Arc<Mutex<HashSet<String>>> = Arc::default();
     loop {
         match running(&node) {
@@ -113,9 +119,12 @@ fn main() {
                 match res {
                     Err(e) => eprintln!("sync: {e}"),
                     Ok(want) => {
-                        for id in have.keys().filter(|id| !want.iter().any(|w| &w.id == *id)) {
+                        let desired: HashSet<String> = want.iter().map(|w| w.id.clone()).collect();
+                        for id in have.keys().filter(|id| !desired.contains(*id)) {
                             if let Err(e) = docker(&["rm", "-f", &format!("ncp-{id}")]) { eprintln!("rm: {e}"); }
                         }
+                        errors.lock().unwrap().retain(|id, _| desired.contains(id));
+                        retries.lock().unwrap().retain(|id, _| desired.contains(id));
                         let logs: HashMap<&str, String> = want.iter()
                             .filter(|w| have.contains_key(&w.id))
                             .map(|w| (w.id.as_str(), tail(&w.id)))
@@ -124,15 +133,24 @@ fn main() {
                             .set("Authorization", &format!("Bearer {token}"))
                             .send_json(&logs) { eprintln!("logs: {e}"); }
                         for w in want.into_iter().filter(|w| have.get(&w.id).map(|state| state != "running").unwrap_or(true)) {
-                            if !starting.lock().unwrap().insert(w.id.clone()) { continue; }
-                            let (node, starting, errors) = (node.clone(), starting.clone(), errors.clone());
+                            let due = retries.lock().unwrap().get(&w.id)
+                                .map(|(at, _)| *at <= Instant::now()).unwrap_or(true);
+                            if !due || !starting.lock().unwrap().insert(w.id.clone()) { continue; }
+                            let (node, starting, errors, retries) =
+                                (node.clone(), starting.clone(), errors.clone(), retries.clone());
                             thread::spawn(move || {
                                 match start(&node, &w) {
-                                    Ok(_) => { errors.lock().unwrap().remove(&w.id); }
+                                    Ok(_) => {
+                                        errors.lock().unwrap().remove(&w.id);
+                                        retries.lock().unwrap().remove(&w.id);
+                                    }
                                     Err(e) => {
                                         eprintln!("start {}: {e}", w.id);
                                         let _ = docker(&["rm", "-f", &format!("ncp-{}", w.id)]);
                                         errors.lock().unwrap().insert(w.id.clone(), "error".into());
+                                        let mut retry = retries.lock().unwrap();
+                                        let attempt = retry.get(&w.id).map(|(_, count)| count.saturating_add(1)).unwrap_or(1);
+                                        retry.insert(w.id.clone(), (Instant::now() + retry_delay(attempt), attempt));
                                     }
                                 }
                                 starting.lock().unwrap().remove(&w.id);
@@ -148,7 +166,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_state, volume_mount};
+    use super::{normalize_state, retry_delay, volume_mount};
 
     #[test]
     fn persistent_volume_mount_preserves_container_path() {
@@ -163,6 +181,16 @@ mod tests {
     #[test]
     fn empty_volume_is_omitted() {
         assert_eq!(volume_mount("blue", ""), None);
+    }
+
+    #[test]
+    fn retry_backoff_is_bounded() {
+        assert_eq!(retry_delay(1), std::time::Duration::from_secs(5));
+        assert_eq!(retry_delay(2), std::time::Duration::from_secs(10));
+        assert_eq!(retry_delay(3), std::time::Duration::from_secs(20));
+        assert_eq!(retry_delay(4), std::time::Duration::from_secs(40));
+        assert_eq!(retry_delay(5), std::time::Duration::from_secs(60));
+        assert_eq!(retry_delay(100), std::time::Duration::from_secs(60));
     }
 
     #[test]
