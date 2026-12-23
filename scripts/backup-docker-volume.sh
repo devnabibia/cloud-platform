@@ -17,6 +17,7 @@ esac
 
 docker volume inspect "$volume" >/dev/null
 mkdir -p "$backup_dir"
+backup_dir=$(CDPATH= cd -- "$backup_dir" && pwd)
 chmod 700 "$backup_dir"
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 archive="$volume-$stamp.tar.gz"
