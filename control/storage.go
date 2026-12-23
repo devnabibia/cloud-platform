@@ -25,6 +25,7 @@ type diskState struct {
 	Workloads map[string]*Workload `json:"workloads"`
 	Pins      map[string]string    `json:"pins"`
 	Users     map[string]User      `json:"users"`
+	Audit     []AuditEvent          `json:"audit,omitempty"`
 }
 
 func initStorage() error {
@@ -80,7 +81,7 @@ func initStorage() error {
 		if legacy, readErr := os.ReadFile(file); readErr == nil {
 			var state diskState
 			if json.Unmarshal(legacy, &state) == nil && state.Workloads != nil {
-				items, pins, users = state.Workloads, state.Pins, state.Users
+				items, pins, users, auditEvents = state.Workloads, state.Pins, state.Users, state.Audit
 			} else if json.Unmarshal(legacy, &items) != nil {
 				return errors.New("could not import legacy workload state")
 			}
@@ -117,6 +118,7 @@ func initStorage() error {
 	if state.Users != nil {
 		users = state.Users
 	}
+	auditEvents = state.Audit
 	return decryptWorkloadEnvs(items)
 }
 
@@ -175,7 +177,10 @@ func cloneForStorage() (diskState, error) {
 	for key, value := range pins {
 		pinsCopy[key] = value
 	}
-	return diskState{Workloads: workloads, Pins: pinsCopy, Users: usersCopy}, nil
+	auditMu.Lock()
+	auditCopy := append([]AuditEvent(nil), auditEvents...)
+	auditMu.Unlock()
+	return diskState{Workloads: workloads, Pins: pinsCopy, Users: usersCopy, Audit: auditCopy}, nil
 }
 
 func decryptWorkloadEnvs(workloads map[string]*Workload) error {
