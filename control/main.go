@@ -286,12 +286,21 @@ func routes(api, node string) *http.ServeMux {
 		nodes[name] = time.Now()
 		schedule()
 		out := []Workload{}
+		statusChanged := false
 		for _, x := range items {
 			if x.Node == name {
-				if s, ok := status[x.ID]; ok {
+				if s, ok := status[x.ID]; ok && x.Status != s {
 					x.Status = s
+					statusChanged = true
 				}
 				out = append(out, *x)
+			}
+		}
+		if statusChanged {
+			if err := save(); err != nil {
+				log.Printf("persist agent status: %v", err)
+				reply(w, 500, map[string]string{"error": "could not persist agent status"})
+				return
 			}
 		}
 		reply(w, 200, out)
