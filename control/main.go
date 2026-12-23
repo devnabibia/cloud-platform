@@ -228,6 +228,8 @@ func routes(api, node string) *http.ServeMux {
 			reply(w, 500, map[string]string{"error": "could not save"})
 			return
 		}
+		recordAudit(r.Header.Get("X-Team"), "workload.create", x.ID)
+		if err := save(); err != nil { log.Print(err) }
 		schedule()
 		reply(w, 201, public(x))
 	}))
@@ -247,6 +249,8 @@ func routes(api, node string) *http.ServeMux {
 			return
 		}
 		delete(logs, id)
+		recordAudit(r.Header.Get("X-Team"), "workload.delete", id)
+		if err := save(); err != nil { log.Print(err) }
 		reply(w, 200, public(old))
 	}))
 	// Agent sync: report statuses, receive desired workloads.
@@ -281,6 +285,7 @@ func routes(api, node string) *http.ServeMux {
 	uiRoutes(m, api, node)
 	overviewRoutes(m, api)
 	userRoutes(m, api)
+	auditRoutes(m, api)
 	return m
 }
 
