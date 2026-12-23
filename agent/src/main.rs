@@ -63,8 +63,9 @@ fn start(node: &str, w: &Workload) -> Result<String, String> {
     let owner = format!("ncp.node={node}");
     let ports = format!("{}:{}", w.host_port, w.port);
     let mut a = vec!["run", "-d", "--network", &net, "--name", &name, "--label", &id, "--label", &owner,
-        "--restart", "unless-stopped", "--memory", "512m", "--cpus", "1", "--pids-limit", "256",
-        "--security-opt", "no-new-privileges"];
+        "--restart", "unless-stopped", "--memory", "512m", "--memory-swap", "512m",
+        "--cpus", "1", "--pids-limit", "256", "--ulimit", "nofile=1024:2048", "--init",
+        "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--security-opt", "seccomp=default"];
     if w.host_port != 0 { a.extend(["-p", &ports]); }
     let mount = volume_mount(&w.team, &w.volume);
     let mount_arg = mount.as_ref().map(|(name, target)| format!("{name}:{target}"));
