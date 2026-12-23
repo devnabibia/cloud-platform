@@ -76,6 +76,29 @@ func initStorage() error {
 	var payload []byte
 	err = db.QueryRowContext(ctx, "SELECT payload FROM cloud_platform_state WHERE id = 1").Scan(&payload)
 	if errors.Is(err, sql.ErrNoRows) {
+		// One-time import from the previous JSON-file store, if it exists.
+		if legacy, readErr := os.ReadFile(file); readErr == nil {
+			var state diskState
+			if json.Unmarshal(legacy, &state) == nil && state.Workloads != nil {
+				items, pins, users = state.Workloads, state.Pins, state.Users
+			} else if json.Unmarshal(legacy, &items) != nil {
+				return errors.New("could not import legacy workload state")
+			}
+			if len(pins) == 0 {
+				if b, e := os.ReadFile(file + ".pins"); e == nil {
+					if e = json.Unmarshal(b, &pins); e != nil { return e }
+				} else if !os.IsNotExist(e) { return e }
+			}
+			if len(users) == 0 {
+				if b, e := os.ReadFile(file + ".users"); e == nil {
+					if e = json.Unmarshal(b, &users); e != nil { return e }
+				} else if !os.IsNotExist(e) { return e }
+			}
+			if e := decryptWorkloadEnvs(items); e != nil { return e }
+			return persistState()
+		} else if !os.IsNotExist(readErr) {
+			return readErr
+		}
 		return nil
 	}
 	if err != nil {
