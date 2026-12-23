@@ -54,6 +54,15 @@ func pruneStaleNodes(heartbeats map[string]time.Time, now time.Time) {
 	}
 }
 
+func registerNodeHeartbeat(heartbeats map[string]time.Time, name string, now time.Time) bool {
+	pruneStaleNodes(heartbeats, now)
+	if _, exists := heartbeats[name]; !exists && len(heartbeats) >= maxNodes {
+		return false
+	}
+	heartbeats[name] = now
+	return true
+}
+
 var (
 	envKeyRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 	nodeNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}$`)
@@ -296,12 +305,10 @@ func routes(api, node string) *http.ServeMux {
 		mu.Lock()
 		defer mu.Unlock()
 		now := time.Now()
-		pruneStaleNodes(nodes, now)
-		if _, exists := nodes[name]; !exists && len(nodes) >= maxNodes {
+		if !registerNodeHeartbeat(nodes, name, now) {
 			reply(w, 503, map[string]string{"error": "node capacity reached"})
 			return
 		}
-		nodes[name] = now
 		schedule()
 		out := []Workload{}
 		statusChanged := false
