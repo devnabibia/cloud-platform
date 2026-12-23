@@ -12,8 +12,10 @@ A self-hostable container deployment control plane built with Go, Rust and TypeS
 - Browser console for deployments, workload status, filtering and logs.
 - Docker Compose setup with Caddy-managed HTTPS.
 - Team workload quotas and per-team Docker bridge networks.
-- API security headers, bounded agent log ingestion and validated node status reports.\n- Separate liveness and readiness probes, plus graceful control-plane shutdown.
-- Aggregate workload overview endpoint with team-scoped counts.\n- Bounded platform audit history for workload and user administration, available only to the platform admin.
+- API security headers, bounded agent log ingestion and validated node status reports.
+- Separate liveness and readiness probes, plus graceful control-plane shutdown.
+- Aggregate workload overview endpoint with team-scoped counts.
+- Bounded platform audit history for workload and user administration, available only to the platform admin.
 
 ## Architecture
 
@@ -57,7 +59,9 @@ docker compose logs -f
 
 4. Open `https://cloud.example.com` and connect with the `API_TOKEN` value from your private `.env` file.
 
-For a durable deployment, configure `DATABASE_URL` with a PostgreSQL connection string and keep `SECRET_ENCRYPTION_KEY` in a protected secret store. Generate the key with `openssl rand -hex 32`; back it up separately from the database. The control plane imports existing JSON state into PostgreSQL on first startup when the database is empty.\n\nThe first agent is configured as `node-1`. To add more nodes, run the agent image on another Docker host with `CONTROL_URL`, a unique `NODE_NAME`, and the same `NODE_TOKEN`. Keep the Docker socket private.
+For a durable deployment, configure `DATABASE_URL` with a PostgreSQL connection string and keep `SECRET_ENCRYPTION_KEY` in a protected secret store. Generate the key with `openssl rand -hex 32`; back it up separately from the database. The control plane imports existing JSON state into PostgreSQL on first startup when the database is empty.
+
+The first agent is configured as `node-1`. To add more nodes, run the agent image on another Docker host with `CONTROL_URL`, a unique `NODE_NAME`, and the same `NODE_TOKEN`. Keep the Docker socket private.
 
 ## CLI
 
